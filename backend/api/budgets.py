@@ -8,16 +8,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload
 
 from ..db import SessionLocal
-from ..models import Category, MonthlyBudget, Person, Transaction, TxType
+from ..budget_rules import budget_transaction_filters
+from ..models import Category, MonthlyBudget, Person, Transaction
 
 
 blp = Blueprint("budgets", __name__, description="Orcamentos mensais por categoria")
 
 MAX_BUDGET_AMOUNT = Decimal("9999999999.99")
-
-
-def _norm(value):
-    return str(value or "").strip().lower()
 
 
 def _parse_integer(value, field_name, minimum, maximum):
@@ -245,13 +242,8 @@ def budget_summary():
                 ).label("reimbursements"),
             )
             .join(Person, Transaction.person_id == Person.id)
-            .filter(Transaction.user_id == current_user.id)
+            .filter(*budget_transaction_filters(current_user.id, current_user.username))
             .filter(Transaction.category_id.in_(category_ids))
-            .filter(Transaction.is_projected.is_(False))
-            .filter(Transaction.is_deleted.is_(False))
-            .filter(Transaction.tx_type == TxType.normal)
-            .filter(Person.user_id == current_user.id)
-            .filter(func.lower(func.trim(Person.name)) == _norm(current_user.username))
             .filter(extract("year", Transaction.day) == year)
         )
         if month is not None:

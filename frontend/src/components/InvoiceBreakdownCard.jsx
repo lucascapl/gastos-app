@@ -1,7 +1,6 @@
 import { Card, CardContent, Chip, Divider, Grid, List, ListItem, ListItemText, Stack, Typography } from "@mui/material";
 import { brl } from "../utils";
-
-const norm = (value) => String(value || "").trim().toLowerCase();
+import { buildDebitReceivables, norm } from "../invoiceBreakdown";
 
 function EntryGrid({ rows, emptyText }) {
   if (!rows.length) {
@@ -51,7 +50,7 @@ function EntryGrid({ rows, emptyText }) {
   );
 }
 
-export default function InvoiceBreakdownCard({ items = [], owner, filters }) {
+export default function InvoiceBreakdownCard({ items = [], allRealizedItems = [], owner, filters }) {
   const hasInvoiceFilter = Boolean(filters?.from && filters?.to && filters?.bank && filters?.payment === "Credito");
   const creditItems = items.filter((item) => norm(item.payment) === "credito");
   const byPerson = new Map();
@@ -69,6 +68,7 @@ export default function InvoiceBreakdownCard({ items = [], owner, filters }) {
   const total = creditItems.reduce((acc, item) => acc + Number(item.value || 0), 0);
   const ownerTotal = rows.find(([person]) => norm(person) === norm(owner))?.[1] || 0;
   const othersTotal = total - ownerTotal;
+  const debitReceivables = buildDebitReceivables(allRealizedItems, owner);
 
   return (
     <Card sx={{ mt: 2 }}>
@@ -119,6 +119,19 @@ export default function InvoiceBreakdownCard({ items = [], owner, filters }) {
             />
           </Grid>
         </Grid>
+
+        {debitReceivables.rows.length > 0 && (
+          <>
+            <Divider sx={{ my: 2 }} />
+            <Stack component="section" aria-label="A receber no débito" spacing={1}>
+              <Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" gap={1}>
+                <Typography variant="subtitle2">A receber no débito</Typography>
+                <Chip variant="outlined" color="success" label={`Total pendente: ${brl(debitReceivables.total)}`} />
+              </Stack>
+              <EntryGrid rows={debitReceivables.rows} />
+            </Stack>
+          </>
+        )}
       </CardContent>
     </Card>
   );

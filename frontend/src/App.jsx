@@ -413,7 +413,7 @@ export default function App() {
               </Grid>
             </Grid>
             <Filters data={cashFlowItems} value={filters} onChange={setFilters} />
-            <InvoiceBreakdownCard items={cashFlowFiltered} owner={owner} filters={filters} />
+            <InvoiceBreakdownCard items={cashFlowFiltered} allRealizedItems={cashFlowItems} owner={owner} filters={filters} />
 
             {loading ? (
               <div>Carregando...</div>

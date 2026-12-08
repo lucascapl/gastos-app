@@ -27,9 +27,16 @@ const fixture = { category: "Food", category_id: 7, person: " Alice ", payment: 
 const rows = [
   { ...fixture, id: 1, value: -50, event: "Expense fixture" },
   { ...fixture, id: 2, value: 200, event: "Income fixture", day: `${period}-06` },
-  { ...fixture, id: 3, value: -900, event: "Third party excluded", person: "Other", is_budget_eligible: false },
+  { ...fixture, id: 3, value: -900, event: "Third party excluded", person: "Other", payment: "Credito", is_budget_eligible: false },
   { ...fixture, id: 4, value: -800, event: "Projected excluded", is_projected: true, is_budget_eligible: false },
   { ...fixture, id: 5, value: 100, event: "Special refund excluded", tx_type: "reembolso_debito", is_budget_eligible: false },
+  { ...fixture, id: 6, value: -100, event: "Historical debit", person: "Ana", bank: "Old bank", day: `${year - 1}-01-10`, is_budget_eligible: false },
+  { ...fixture, id: 7, value: -50, event: "Another debit", person: "Ana", category: "Other category", is_budget_eligible: false },
+  { ...fixture, id: 8, value: 40, event: "Partial repayment", person: "Ana", is_budget_eligible: false },
+  { ...fixture, id: 9, value: -80, event: "Independent debit", person: "Bruno", is_budget_eligible: false },
+  { ...fixture, id: 10, value: 200, event: "Overpayment", person: "Overpaid", is_budget_eligible: false },
+  { ...fixture, id: 11, value: 1000, event: "Credit refund cannot repay debit", person: "Ana", tx_type: "reembolso_credito", is_budget_eligible: false },
+  { ...fixture, id: 12, value: 1000, event: "Other payment excluded", person: "Ana", tx_type: "reembolso_debito", payment: "Pix", is_budget_eligible: false },
 ];
 const budgets = [7, 8].map((id, index) => ({ id: index + 1, category: { id, name: index ? "Empty" : "Food" }, year, month, amount: 500, planned: 500, actual: index ? 0 : -150, remaining: index ? 500 : 650, gross_actual: index ? 0 : 50, reimbursements: index ? 0 : 200, usage_percent: index ? 0 : -30, over_budget: false }));
 const posts = [];
@@ -112,6 +119,12 @@ try {
     await pause(40);
   };
   const inputValue = (label) => evaluate(`(${findInput(label)})?.value`);
+  const selectFilter = async (label, value) => {
+    await evaluate(`(()=>{const label=[...document.querySelectorAll('label')].filter(e=>e.textContent.trim()===${JSON.stringify(label)}).at(-1);const control=[...document.querySelectorAll('[role=combobox]')].find(e=>e.getAttribute('aria-labelledby')?.split(' ').includes(label.id));if(!control)throw Error('Filter missing');control.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));})()`);
+    await until("Boolean(document.querySelector('[role=listbox]'))");
+    await evaluate(`(()=>{const option=[...document.querySelectorAll('[role=option]')].find(e=>e.textContent.trim()===${JSON.stringify(value)});if(!option)throw Error('Option missing');option.click();})()`);
+    await until("!document.querySelector('[role=listbox]')");
+  };
   const closeSwal = async () => { await evaluate("document.querySelector('.swal2-confirm').click()"); await until("!document.querySelector('.swal2-container')"); };
   const closeDetails = async () => { await clickText("Fechar"); await until("!document.querySelector('#budget-details-title')"); };
   const submit = async () => { await clickText("ADICIONAR"); await until("document.querySelector('button[type=submit]')?.textContent.trim()==='ADICIONAR'"); };
@@ -121,6 +134,36 @@ try {
   await evaluate("localStorage.setItem('access_token','isolated-fixture-token')");
   await cdp("Page.navigate", { url: `${base}/cash-flow` });
   await until("document.body.textContent.includes('Saldo disponivel')");
+  const debitSection = "document.querySelector('section[aria-label=\"A receber no débito\"]')";
+  const creditCard = "[...document.querySelectorAll('.MuiCard-root')].find(e=>e.textContent.includes('Fatura selecionada'))";
+  const creditLabels = () => evaluate(`[...(${creditCard}).querySelectorAll('.MuiChip-label')].slice(0,3).map(e=>e.textContent)`);
+  const debitSnapshot = await evaluate(`(${debitSection}).textContent`);
+  assert.match(debitSnapshot, /Total pendente:.*190,00/);
+  assert.match(debitSnapshot, /Ana.*110,00/);
+  assert.match(debitSnapshot, /Bruno.*80,00/);
+  assert.deepEqual(await evaluate(`[...(${debitSection}).querySelectorAll('li .MuiListItemText-root')].map(e=>e.textContent)`), ["Ana", "Bruno"]);
+  const originalCreditLabels = await creditLabels();
+  await fill("De", `${period}-01`); await fill("Até", `${period}-28`);
+  for (const [label, value] of [["Banco", "Example"], ["Categoria", "Food"], ["Pessoa", "Other"], ["Pagamento", "Credito"]]) await selectFilter(label, value);
+  assert.equal(await evaluate(`(${debitSection}).textContent`), debitSnapshot);
+  assert.deepEqual(await creditLabels(), originalCreditLabels);
+  const debitCardBackground = await evaluate(`getComputedStyle((${debitSection}).closest('.MuiCard-root')).backgroundColor`);
+  await evaluate("document.querySelector('[aria-label=\"Alternar tema claro/escuro\"]').click()");
+  await until(`getComputedStyle((${debitSection}).closest('.MuiCard-root')).backgroundColor!==${JSON.stringify(debitCardBackground)}`);
+  assert.equal(await evaluate(`(${debitSection}).textContent`), debitSnapshot);
+  await evaluate("document.querySelector('[aria-label=\"Alternar tema claro/escuro\"]').click()");
+  const settled = rows.filter((row) => [6, 7, 8, 9].includes(row.id));
+  const originalValues = settled.map((row) => row.value);
+  settled.forEach((row) => { row.value = 0; });
+  await cdp("Page.navigate", { url: `${base}/cash-flow` });
+  await until(`document.body.textContent.includes('Fatura selecionada')&&!(${debitSection})`);
+  assert.equal(await evaluate(`(${creditCard}).querySelectorAll('.MuiDivider-root').length`), 1);
+  assert.deepEqual(await creditLabels(), originalCreditLabels);
+  settled.forEach((row, index) => { row.value = originalValues[index]; });
+  await cdp("Page.navigate", { url: `${base}/cash-flow` });
+  await until(`Boolean(${debitSection})`);
+  assert.equal(await evaluate(`(${debitSection}).textContent`), debitSnapshot);
+  console.log("PASS: debit receivables, historical debt, filters independent, unchanged credit, themes, hidden section/divider when settled");
   await fill("Evento", "Form fixture"); await fill("Dia", `${period}-07`); await fill("Valor (", "79,9.9");
   await clickText("ADICIONAR"); await until("document.querySelector('.swal2-title')?.textContent==='Valor inválido'");
   assert.equal(posts.length, 0); assert.equal(await inputValue("Valor ("), "79,9.9"); await closeSwal();

@@ -4,6 +4,7 @@ import {
   Box,
   Button,
   Card,
+  CardActionArea,
   CardContent,
   Chip,
   CircularProgress,
@@ -23,6 +24,7 @@ import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import Swal from "sweetalert2";
 import { api } from "../api";
 import { brl } from "../utils";
+import BudgetDetailsDialog from "./BudgetDetailsDialog";
 
 const MONTHS = [
   "Janeiro",
@@ -68,7 +70,7 @@ function amountForInput(amount) {
   return Number(amount ?? 0).toFixed(2).replace(".", ",");
 }
 
-export default function MonthlyBudgets({ year, dataVersion = 0 }) {
+export default function MonthlyBudgets({ year, items = [], dataVersion = 0 }) {
   const [monthSelection, setMonthSelection] = useState(() => ({
     year,
     month: defaultMonthForYear(year),
@@ -87,7 +89,11 @@ export default function MonthlyBudgets({ year, dataVersion = 0 }) {
   const [draft, setDraft] = useState(emptyDraft);
   const [formError, setFormError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [detailBudget, setDetailBudget] = useState(null);
   const requestId = useRef(0);
+  const currentDetailBudget = detailBudget
+    ? summaryItems.find((item) => item.id === detailBudget.id) ?? detailBudget
+    : null;
 
   useEffect(() => {
     setMonthSelection((current) => (
@@ -339,33 +345,43 @@ export default function MonthlyBudgets({ year, dataVersion = 0 }) {
                 const progressValue = Math.min(100, Math.max(0, usage));
                 const overBudget = item.over_budget || Number(item.remaining) < 0;
                 return (
-                  <Card key={item.id} variant="outlined">
-                    <CardContent>
-                      <Stack spacing={1.25}>
-                        <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
-                          <Box>
-                            <Stack direction="row" spacing={1} alignItems="center">
-                              <Typography variant="h6">{item.category?.name ?? "Categoria removida"}</Typography>
-                              {overBudget && <Chip label="Acima do orçamento" size="small" color="error" />}
-                            </Stack>
-                            <Typography variant="body2" color="text.secondary">
-                              Planejado {brl(item.planned ?? item.amount)} · Despesas {brl(item.gross_actual)} · Devoluções {brl(item.reimbursements)}
+                  <Card key={item.id} variant="outlined" sx={{ position: "relative" }}>
+                    <CardActionArea
+                      onClick={() => setDetailBudget(item)}
+                      aria-label={`Ver transações de ${item.category?.name ?? "categoria"}, ${MONTHS[item.month - 1]} de ${item.year}`}
+                      sx={{ "&.Mui-focusVisible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: -2 } }}
+                    >
+                      <CardContent>
+                        <Stack spacing={1.25}>
+                          <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
+                            <Box sx={{ pr: { xs: 0, sm: 22 } }}>
+                              <Stack direction="row" spacing={1} alignItems="center">
+                                <Typography variant="h6">{item.category?.name ?? "Categoria removida"}</Typography>
+                                {overBudget && <Chip label="Acima do orçamento" size="small" color="error" />}
+                              </Stack>
+                              <Typography variant="body2" color="text.secondary">
+                                Planejado {brl(item.planned ?? item.amount)} · Despesas {brl(item.gross_actual)} · Devoluções {brl(item.reimbursements)}
+                              </Typography>
+                            </Box>
+                          </Stack>
+                          <LinearProgress color={overBudget ? "error" : "primary"} variant="determinate" value={progressValue} />
+                          <Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" spacing={0.5}>
+                            <Typography variant="body2" color={overBudget ? "error.main" : "text.secondary"}>
+                              {overBudget ? `Excedido em ${brl(Math.abs(Number(item.remaining)))}` : `Restante: ${brl(item.remaining)}`}
                             </Typography>
-                          </Box>
-                          <Stack direction="row" spacing={0.5}>
-                            <Button size="small" startIcon={<EditOutlinedIcon />} onClick={() => openEditDialog(item)}>Editar</Button>
-                            <Button size="small" color="error" startIcon={<DeleteOutlineIcon />} onClick={() => deleteBudget(item)}>Excluir</Button>
+                            <Typography variant="body2" color="text.secondary">{usage.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}% utilizado</Typography>
                           </Stack>
                         </Stack>
-                        <LinearProgress color={overBudget ? "error" : "primary"} variant="determinate" value={progressValue} />
-                        <Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" spacing={0.5}>
-                          <Typography variant="body2" color={overBudget ? "error.main" : "text.secondary"}>
-                            {overBudget ? `Excedido em ${brl(Math.abs(Number(item.remaining)))}` : `Restante: ${brl(item.remaining)}`}
-                          </Typography>
-                          <Typography variant="body2" color="text.secondary">{usage.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}% utilizado</Typography>
-                        </Stack>
-                      </Stack>
-                    </CardContent>
+                      </CardContent>
+                    </CardActionArea>
+                    <Stack
+                      direction="row"
+                      spacing={0.5}
+                      sx={{ position: { xs: "static", sm: "absolute" }, top: 16, right: 16, justifyContent: "flex-end", px: { xs: 2, sm: 0 }, pb: { xs: 1, sm: 0 } }}
+                    >
+                      <Button size="small" startIcon={<EditOutlinedIcon />} onClick={(event) => { event.stopPropagation(); openEditDialog(item); }}>Editar</Button>
+                      <Button size="small" color="error" startIcon={<DeleteOutlineIcon />} onClick={(event) => { event.stopPropagation(); deleteBudget(item); }}>Excluir</Button>
+                    </Stack>
                   </Card>
                 );
               })}
@@ -373,6 +389,15 @@ export default function MonthlyBudgets({ year, dataVersion = 0 }) {
           )}
         </>
       )}
+
+      <BudgetDetailsDialog
+        budget={currentDetailBudget}
+        items={items}
+        monthLabel={currentDetailBudget ? MONTHS[currentDetailBudget.month - 1] : ""}
+        loading={loading}
+        error={loadError}
+        onClose={() => setDetailBudget(null)}
+      />
 
       <Dialog open={dialogOpen} onClose={closeDialog} fullWidth maxWidth="xs">
         <DialogTitle>{editingBudget ? "Editar orçamento" : "Novo orçamento"}</DialogTitle>

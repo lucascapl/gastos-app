@@ -113,6 +113,7 @@ try {
   };
   const inputValue = (label) => evaluate(`(${findInput(label)})?.value`);
   const closeSwal = async () => { await evaluate("document.querySelector('.swal2-confirm').click()"); await until("!document.querySelector('.swal2-container')"); };
+  const closeDetails = async () => { await clickText("Fechar"); await until("!document.querySelector('#budget-details-title')"); };
   const submit = async () => { await clickText("ADICIONAR"); await until("document.querySelector('button[type=submit]')?.textContent.trim()==='ADICIONAR'"); };
   await cdp("Page.enable");
   await cdp("Page.navigate", { url: base });
@@ -136,7 +137,37 @@ try {
   console.log("PASS: cash-flow comma, API/network errors, preserved fields, duplicate guard, success reset");
 
   await cdp("Page.navigate", { url: `${base}/projection` });
-  await until("Boolean(document.querySelector('[role=tab]'))");
+  await until("Boolean(document.querySelector('button[aria-label^=\"Ver transações\"]'))");
+  await cdp("Page.bringToFront");
+  await evaluate("document.querySelector('button[aria-label^=\"Ver transações\"]').focus()");
+  assert.equal(await evaluate("document.activeElement?.getAttribute('aria-label')?.startsWith('Ver transações')"), true);
+  await cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", text: "\r", unmodifiedText: "\r", windowsVirtualKeyCode: 13 });
+  await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+  await until("Boolean(document.querySelector('#budget-details-title'))");
+  const detail = await evaluate("document.querySelector('[role=dialog]').textContent");
+  assert.ok(detail.includes("Expense fixture") && detail.includes("Income fixture"));
+  assert.ok(!detail.includes("Third party excluded") && !detail.includes("Projected excluded") && !detail.includes("Special refund excluded"));
+  assert.match(detail, /Total líquido consumido:.*-R\$.*150/); assert.ok(detail.includes("2 transações"));
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('[role=dialog] tbody tr')].map(r=>r.children[1].textContent)"), ["Income fixture", "Expense fixture"]);
+  assert.equal(await evaluate("document.querySelectorAll('[role=dialog] button').length"), 1);
+  const light = await evaluate("getComputedStyle(document.querySelector('[role=dialog]')).backgroundColor");
+  await closeDetails(); await evaluate("document.querySelector('[aria-label=\"Alternar tema claro/escuro\"]').click()");
+  await evaluate("document.querySelector('button[aria-label^=\"Ver transações\"]').click()"); await until("Boolean(document.querySelector('#budget-details-title'))");
+  const dark = await evaluate("getComputedStyle(document.querySelector('[role=dialog]')).backgroundColor");
+  assert.notEqual(light, dark);
+  await cdp("Emulation.setDeviceMetricsOverride", { width: 375, height: 812, deviceScaleFactor: 1, mobile: true }); await pause(200);
+  assert.ok(await evaluate("document.querySelector('[role=dialog]').getBoundingClientRect().width<=window.innerWidth"));
+  await closeDetails();
+  await evaluate("document.querySelector('button[aria-label^=\"Ver transações\"][aria-label*=Empty]').click()");
+  await until("document.body.textContent.includes('Nenhuma transação compõe')"); await closeDetails();
+  await clickText("Editar"); await until("Boolean([...document.querySelectorAll('[role=dialog]')].find(e=>e.textContent.includes('Editar orçamento')))");
+  assert.equal(await evaluate("Boolean(document.querySelector('#budget-details-title'))"), false); await clickText("Cancelar");
+  await until("!document.querySelector('[role=dialog]')");
+  await clickText("Excluir"); await until("Boolean(document.querySelector('.swal2-title'))");
+  assert.equal(await evaluate("Boolean(document.querySelector('#budget-details-title'))"), false);
+  await evaluate("document.querySelector('.swal2-cancel').click()"); await until("!document.querySelector('.swal2-container')");
+  console.log("PASS: budget keyboard, eligible rows, ordering, negative total, empty state, edit/delete, themes, mobile");
+
   await clickText("Contas previstas"); await until("Boolean(document.querySelector('form'))");
   await fill("Evento", "Projection fixture"); await fill("Dia", `${period}-07`); await fill("Valor (", "150,50"); await submit();
   assert.equal(posts.at(-1).value, 150.5); assert.equal(posts.at(-1).is_projected, true);

@@ -243,6 +243,83 @@ class MonthlyBudgetApiTestCase(unittest.TestCase):
         self.assertEqual(november_summary[november_budget["id"]]["reimbursements"], 30.0)
         self.assertEqual(november_summary[november_budget["id"]]["actual"], -30.0)
 
+    def test_transaction_detail_metadata_matches_summary_selection(self):
+        self._create_budget(self.alice_token, self.alice_food.id)
+        session = SessionLocal()
+        try:
+            foreign_person = Person(user_id=2, name="alice")
+            tabbed_person = Person(user_id=1, name="\talice\t")
+            session.add_all([foreign_person, tabbed_person])
+            session.flush()
+            defaults = dict(user_id=1, category_id=self.alice_food.id,
+                            person_id=self.alice_person.id, day=date(2026, 10, 5),
+                            value="-100.00", tx_type=TxType.normal)
+            overrides = {
+                "expense": {},
+                "income": {"value": "200.00"},
+                "projected": {"is_projected": True},
+                "third_party": {"person_id": self.shared_person.id},
+                "deleted": {"is_deleted": True},
+                "special_debit": {"value": "10", "tx_type": TxType.reembolso_debito},
+                "special_credit": {"value": "10", "tx_type": TxType.reembolso_credito},
+                "foreign_user": {"user_id": 2},
+                "foreign_person": {"person_id": foreign_person.id},
+                "no_person": {"person_id": None},
+                "tabbed_name": {"person_id": tabbed_person.id},
+                "same_label_other_category": {"category_id": self.bob_food.id},
+                "other_month": {"day": date(2026, 9, 5)},
+                "other_year": {"day": date(2025, 10, 5)},
+            }
+            session.add_all([Transaction(**{**defaults, **patch, "event": name}) for name, patch in overrides.items()])
+            session.commit()
+        finally:
+            session.close()
+
+        response = self.client.get("/transactions", headers=self._headers(self.alice_token))
+        self.assertEqual(response.status_code, 200)
+        items = response.get_json()
+        by_event = {item["event"]: item for item in items}
+        self.assertNotIn("deleted", by_event)
+        self.assertNotIn("foreign_user", by_event)
+        for name in ("projected", "third_party", "special_debit", "special_credit", "foreign_person", "no_person", "tabbed_name"):
+            self.assertFalse(by_event[name]["is_budget_eligible"], name)
+        for name in ("expense", "income", "same_label_other_category", "other_month", "other_year"):
+            self.assertTrue(by_event[name]["is_budget_eligible"], name)
+        selected = [item for item in items if item["is_budget_eligible"]
+                    and item["category_id"] == self.alice_food.id
+                    and item["day"].startswith("2026-10-")]
+        self.assertEqual({item["event"] for item in selected}, {"expense", "income"})
+        summary = self.client.get("/budgets/summary?year=2026&month=10", headers=self._headers(self.alice_token)).get_json()["items"][0]
+        self.assertEqual(-sum(Decimal(str(item["value"])) for item in selected), Decimal(str(summary["actual"])))
+        self.assertEqual(summary["actual"], -100.0)
+
+    def test_budget_detail_metadata_refreshes_after_transaction_changes(self):
+        self._create_budget(self.alice_token, self.alice_food.id)
+        headers = self._headers(self.alice_token)
+        created = self.client.post("/transactions", headers=headers, json={
+            "value": -79.99, "event": "Compra ficticia", "day": "2026-10-07",
+            "category": self.alice_food.name, "is_projected": True,
+        })
+        self.assertEqual(created.status_code, 201)
+        tx_id = created.get_json()["ids"][0]
+
+        def check(expected, eligible):
+            items = self.client.get("/transactions", headers=headers).get_json()
+            summary = self.client.get("/budgets/summary?year=2026&month=10", headers=headers).get_json()["items"][0]
+            self.assertEqual(summary["actual"], expected)
+            if items:
+                self.assertEqual(items[0]["is_budget_eligible"], eligible)
+            else:
+                self.assertFalse(eligible)
+
+        check(0, False)
+        self.assertEqual(self.client.patch(f"/transactions/{tx_id}", headers=headers, json={"is_projected": False}).status_code, 200)
+        check(79.99, True)
+        self.assertEqual(self.client.patch(f"/transactions/{tx_id}", headers=headers, json={"value": -50}).status_code, 200)
+        check(50, True)
+        self.assertEqual(self.client.delete(f"/transactions/{tx_id}", headers=headers).status_code, 200)
+        check(0, False)
+
     def test_normalized_values_preserve_installments_recurring_and_shared_amounts(self):
         headers = self._headers(self.alice_token)
         for mode in ("installments", "recurring"):

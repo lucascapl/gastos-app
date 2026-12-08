@@ -474,7 +474,7 @@ export default function AnnualProjection({ items, owner, optionsVersion, onSaved
 
       {visitedTabs.has("budgets") && (
         <Box role="tabpanel" hidden={tab !== "budgets"}>
-          <MonthlyBudgets year={selectedYear} dataVersion={optionsVersion} />
+          <MonthlyBudgets year={selectedYear} items={items} dataVersion={optionsVersion} />
         </Box>
       )}
 

@@ -6,6 +6,8 @@ from calendar import monthrange
 from ..db import SessionLocal
 from ..models import Transaction, Category, PaymentMethod, Person, Bank, MonthlyBudget, TxType
 from typing import Optional
+from sqlalchemy import and_
+from ..budget_rules import budget_transaction_filters
 
 REFERENCE_MODELS = {
     "categories": (Category, Transaction.category_id),
@@ -28,6 +30,7 @@ def _serialize_transaction(t: Transaction):
         "bank": t.bank,
         "is_projected": bool(t.is_projected),
         "category": t.category.name if t.category else None,
+        "category_id": t.category_id,
         "payment": t.payment_method.name if t.payment_method else None,
         "person": t.person.name if t.person else None,
         "tx_type": t.tx_type.value if t.tx_type else "normal",
@@ -242,12 +245,19 @@ def list_transactions():
     s = SessionLocal()
     try:
         q = (
-            s.query(Transaction)
+            s.query(
+                Transaction,
+                and_(*budget_transaction_filters(current_user.id, current_user.username)),
+            )
+            .outerjoin(Transaction.person)
             .filter(Transaction.user_id == current_user.id)
             .filter(Transaction.is_deleted.is_(False))
             .order_by(Transaction.day.desc(), Transaction.id.desc())
         )
-        return [_serialize_transaction(t) for t in q.all()]
+        return [
+            {**_serialize_transaction(t), "is_budget_eligible": bool(eligible)}
+            for t, eligible in q.all()
+        ]
     finally:
         s.close()
 

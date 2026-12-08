@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   TextField,
   Button,
@@ -12,6 +12,8 @@ import {
   Typography,
 } from "@mui/material";
 import { api } from "../api";
+import Swal from "sweetalert2";
+import { buildTransactionPayload, transactionSubmissionError } from "../transactionForm";
 
 const AUTOFILL_KEY = "transaction-autofill";
 
@@ -51,6 +53,8 @@ function getInitialForm(defaultProjected = false) {
 
 export default function TransactionForm({ onSubmit, owner, optionsVersion, defaultProjected = false }) {
   const [form, setForm] = useState(() => getInitialForm(defaultProjected));
+  const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
 
   const [opts, setOpts] = useState({ categories: [], banks: [], payment_methods: [], people: [] });
 
@@ -70,39 +74,31 @@ export default function TransactionForm({ onSubmit, owner, optionsVersion, defau
 
   const submit = async (e) => {
     e.preventDefault();
-    const payload = {
-      ...form,
-      value: Number(form.value),
-      repeat_count: form.repeat_count ? Number(form.repeat_count) : undefined,
-    };
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    setSubmitting(true);
 
-    if (form.splitEnabled) {
-      const percent1 = Number(form.split_percent_1);
-      const percent2 = Number(form.split_percent_2);
-      if (!form.split_person_2 || percent1 <= 0 || percent2 <= 0 || Math.round((percent1 + percent2) * 100) / 100 !== 100) {
-        window.alert("Informe a segunda pessoa e percentuais que somem 100%.");
-        return;
-      }
-      payload.splits = [
-        { person: form.split_person_1 || owner, percent: percent1 },
-        { person: form.split_person_2, percent: percent2 },
-      ];
-      payload.person = "";
+    try {
+      const payload = buildTransactionPayload(form, owner);
+      await onSubmit(payload);
+      const autofill = {
+        day: form.day,
+        payment: form.payment,
+        person: form.person,
+      };
+      localStorage.setItem(AUTOFILL_KEY, JSON.stringify(autofill));
+      setForm({
+        ...emptyForm,
+        ...autofill,
+        is_projected: defaultProjected,
+        split_person_1: owner || "",
+      });
+    } catch (error) {
+      await Swal.fire({ ...transactionSubmissionError(error), icon: "error" });
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
     }
-
-    await onSubmit(payload);
-    const autofill = {
-      day: form.day,
-      payment: form.payment,
-      person: form.person,
-    };
-    localStorage.setItem(AUTOFILL_KEY, JSON.stringify(autofill));
-    setForm({
-      ...emptyForm,
-      ...autofill,
-      is_projected: defaultProjected,
-      split_person_1: owner || "",
-    });
   };
 
   return (
@@ -127,7 +123,10 @@ export default function TransactionForm({ onSubmit, owner, optionsVersion, defau
           <Box sx={{ minWidth: 0 }}>
             <TextField
               size="small"
-              label="Valor (ex: -120.50)"
+              label="Valor (ex: -120,50 ou -120.50)"
+              type="text"
+              inputMode="decimal"
+              helperText="Até duas casas decimais. Para despesas, informe o sinal negativo"
               value={form.value}
               onChange={(e) => patch("value", e.target.value)}
               fullWidth
@@ -358,8 +357,8 @@ export default function TransactionForm({ onSubmit, owner, optionsVersion, defau
           )}
 
           <Box sx={{ gridColumn: "1 / -1", width: "100%" }}>
-            <Button type="submit" variant="contained" sx={{ width: "100%" }}>
-              ADICIONAR
+            <Button type="submit" variant="contained" disabled={submitting} sx={{ width: "100%" }}>
+              {submitting ? "Adicionando…" : "ADICIONAR"}
             </Button>
           </Box>
         </Box>

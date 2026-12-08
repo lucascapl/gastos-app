@@ -1,5 +1,6 @@
 import unittest
 from datetime import date
+from decimal import Decimal
 
 from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
@@ -241,6 +242,27 @@ class MonthlyBudgetApiTestCase(unittest.TestCase):
         self.assertEqual(november_summary[november_budget["id"]]["gross_actual"], 0.0)
         self.assertEqual(november_summary[november_budget["id"]]["reimbursements"], 30.0)
         self.assertEqual(november_summary[november_budget["id"]]["actual"], -30.0)
+
+    def test_normalized_values_preserve_installments_recurring_and_shared_amounts(self):
+        headers = self._headers(self.alice_token)
+        for mode in ("installments", "recurring"):
+            with self.subTest(mode=mode):
+                response = self.client.post("/transactions", headers=headers, json={
+                    "value": -79.99, "event": "Compra compartilhada ficticia",
+                    "day": "2026-01-31", "payment": "Credito",
+                    "automation_mode": mode, "repeat_count": 3, "is_projected": True,
+                    "splits": [{"person": "alice", "percent": 50}, {"person": "Carlos", "percent": 50}],
+                })
+                self.assertEqual(response.status_code, 201)
+                self.assertEqual(response.get_json()["created"], 6)
+                ids = set(response.get_json()["ids"])
+                items = [item for item in self.client.get("/transactions", headers=headers).get_json() if item["id"] in ids]
+                self.assertEqual({item["day"] for item in items}, {"2026-01-31", "2026-02-28", "2026-03-31"})
+                self.assertEqual(sum(Decimal(str(item["value"])) for item in items), Decimal("-239.97"))
+                self.assertTrue(all(item["is_projected"] for item in items))
+                self.assertTrue(all(item["payment"] == "Credito" for item in items))
+                for day in ("2026-01-31", "2026-02-28", "2026-03-31"):
+                    self.assertEqual(sum(Decimal(str(item["value"])) for item in items if item["day"] == day), Decimal("-79.99"))
 
     def test_summary_preserves_negative_net_actual(self):
         budget = self._create_budget(self.alice_token, self.alice_food.id, amount="500.00").get_json()
